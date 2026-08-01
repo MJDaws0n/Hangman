@@ -1,0 +1,144 @@
+module main;
+import lib/std;
+import lib/process;
+
+let VERSION: str = '1.0';
+let STAGES: []str = [
+'+---+\n'+
+'|   |\n'+
+'|\n'+
+'|\n'+
+'|\n'+
+'|\n'+
+'=========\n'
+,
+'+---+\n'+
+'|   |\n'+
+'|   O\n'+
+'|\n'+
+'|\n'+
+'|\n'+
+'=========\n'
+,
+'+---+\n'+
+'|   |\n'+
+'|   O\n'+
+'|   |\n'+
+'|\n'+
+'|\n'+
+'=========\n'
+,
+'+---+\n'+
+'|   |\n'+
+'|   O\n'+
+'|  /|\n'+
+'|\n'+
+'|\n'+
+'=========\n'
+,
+'+---+\n'+
+'|   |\n'+
+'|   O\n'+
+'|  /|\\\n'+
+'|\n'+
+'|\n'+
+'=========\n'
+,
+'+---+\n'+
+'|   |\n'+
+'|   O\n'+
+'|  /|\\\n'+
+'|  /\n'+
+'|\n'+
+'=========\n'
+,
+'+---+\n'+
+'|   |\n'+
+'|   O\n'+
+'|  /|\\\n'+
+'|  / \\\n'+
+'|\n'+
+'=========\n'
+];
+
+fn main() -> i32 {
+    // Ask for input
+    let word: str = "_";
+    while (contains(word, "_")){
+        screenRefresh();
+        word = lower(input('Please enter starting word: '));
+    }
+
+    let wordStar: str = '';
+    for (let i: i32 = 0; i < len(word); i++){
+        wordStar += "_";
+    }
+
+    let lettersGuessed: []str = [];
+    let lettersGuessedWrong: i32 = 0;
+
+    // Game loop
+    while (contains(wordStar, "_")){
+        screenRefresh(wordStar, lettersGuessedWrong, wordStar, lettersGuessed);
+
+        if (lettersGuessedWrong == 6){
+            print('Game Over! Guesser loses. Word was: ' + word + '!');
+            exit(0);
+        }
+
+        let currentLetter: str = lower(input('> '));
+
+        if (len(currentLetter) != 1 || contains(lettersGuessed, currentLetter)){
+            continue;
+        }
+
+        if (!contains(word, currentLetter)){
+            lettersGuessedWrong++;
+        }
+
+        // Add letter to guessed letters
+        array_append(lettersGuessed, currentLetter);
+
+        // Fix the string
+        let letterPositions: []i32 = getLetterPositions(word, currentLetter);
+
+        for (let i: i32 = 0; i < len(letterPositions); i++){
+            wordStar[letterPositions[i]] = currentLetter[0];
+        }
+    }
+
+    print('Game Over! Guesser wins!');
+    exit(0);
+    return 0;
+}
+
+fn screenRefresh(wordStar: str = '', lettersGuessedWrong: i32 = 0, currentGuess: str = '', lettersGuessed: []str = []) -> void {
+    shell_exec('clear');
+    print('Hangman v' + VERSION);
+    print('A Novus example application');
+    if (wordStar != ''){
+        print('Please enter starting word: ' + replace(wordStar, "_", "*"));
+    }
+    if (currentGuess != ''){
+        print(STAGES[lettersGuessedWrong] + "\n");
+        print(currentGuess);
+    }
+    if (lettersGuessed != []){
+        for (let i: i32 = 0; i < len(lettersGuessed); i++){
+            print_raw(lettersGuessed[i] + ' ');
+        }
+        print_raw("\n");
+    }
+}
+
+fn getLetterPositions(word: str, letter: str) -> []i32 {
+    let positions: []i32 = [];
+
+    // Find positions of letter
+    for (let i: i32 = 0; i < len(word); i++){
+        if (word[i] == letter){
+            array_append(positions, i);
+        }
+    }
+    return positions;
+}
