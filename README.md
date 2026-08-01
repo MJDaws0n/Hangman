@@ -35,6 +35,19 @@ directory. You can also cross-compile with a Novus target flag, for example:
 novus --target=linux/arm64 main.nov
 ```
 
+## Standalone source example
+
+`main_nolib.nov` is a Linux x86-64 version with no package imports. It contains
+the complete subset of string, array, terminal I/O, and process functionality
+needed by the game, including the raw Linux syscall wrappers.
+
+It builds without running Nox or having a `lib/` directory:
+
+```bash
+novus main_nolib.nov
+./build/linux_x86_64/main_nolib
+```
+
 ## Prebuilt Linux release
 
 Download `hangman-1.0-linux-x86_64`, then run:

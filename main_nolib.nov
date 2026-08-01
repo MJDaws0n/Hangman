@@ -1,0 +1,431 @@
+// Standalone Linux x86-64 Hangman example.
+//
+// This file deliberately has no package imports. It includes the small part of
+// std and process needed by the game, down to Linux syscalls for terminal I/O,
+// process creation, waiting, and exit.
+
+module main_nolib;
+
+// Novus fills this private runtime hook with the process environment on POSIX.
+// The raw execve wrapper passes it to /bin/sh so commands inherit TERM, PATH,
+// and the rest of the parent environment.
+let __novus_envp: u64 = 0;
+
+let VERSION: str = '1.0';
+let STAGES: []str = [
+    '+---+\n'+
+    '|   |\n'+
+    '|\n'+
+    '|\n'+
+    '|\n'+
+    '|\n'+
+    '=========\n'
+    ,
+    '+---+\n'+
+    '|   |\n'+
+    '|   O\n'+
+    '|\n'+
+    '|\n'+
+    '|\n'+
+    '=========\n'
+    ,
+    '+---+\n'+
+    '|   |\n'+
+    '|   O\n'+
+    '|   |\n'+
+    '|\n'+
+    '|\n'+
+    '=========\n'
+    ,
+    '+---+\n'+
+    '|   |\n'+
+    '|   O\n'+
+    '|  /|\n'+
+    '|\n'+
+    '|\n'+
+    '=========\n'
+    ,
+    '+---+\n'+
+    '|   |\n'+
+    '|   O\n'+
+    '|  /|\\\n'+
+    '|\n'+
+    '|\n'+
+    '=========\n'
+    ,
+    '+---+\n'+
+    '|   |\n'+
+    '|   O\n'+
+    '|  /|\\\n'+
+    '|  /\n'+
+    '|\n'+
+    '=========\n'
+    ,
+    '+---+\n'+
+    '|   |\n'+
+    '|   O\n'+
+    '|  /|\\\n'+
+    '|  / \\\n'+
+    '|\n'+
+    '=========\n'
+];
+
+// ---------------------------------------------------------------------------
+// Minimal string and array helpers
+// ---------------------------------------------------------------------------
+
+fn array_len_i32(arr: []i32) -> i32 {
+    mov(rdi, arr);
+    let header: u64 = getreg(rdi);
+    return load32(header + 8);
+}
+
+fn array_len_str(arr: []str) -> i32 {
+    mov(rdi, arr);
+    let header: u64 = getreg(rdi);
+    return load32(header + 8);
+}
+
+fn text_equals(a: str, b: str) -> bool {
+    let a_len: i32 = len(a);
+    let b_len: i32 = len(b);
+    if (a_len != b_len) {
+        return false;
+    }
+
+    let i: i32 = 0;
+    while (i < a_len) {
+        if (a[i] != b[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn contains(s: str, needle: str) -> bool {
+    let s_len: i32 = len(s);
+    let needle_len: i32 = len(needle);
+    if (needle_len == 0) {
+        return true;
+    }
+    if (needle_len > s_len) {
+        return false;
+    }
+
+    let i: i32 = 0;
+    while (i + needle_len <= s_len) {
+        let matched: bool = true;
+        let j: i32 = 0;
+        while (j < needle_len) {
+            if (s[i + j] != needle[j]) {
+                matched = false;
+                j = needle_len;
+            } else {
+                j = j + 1;
+            }
+        }
+        if (matched) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn contains(values: []str, needle: str) -> bool {
+    let i: i32 = 0;
+    while (i < array_len_str(values)) {
+        if (text_equals(values[i], needle)) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn lower(s: str) -> str {
+    let result: str = '';
+    let i: i32 = 0;
+    while (i < len(s)) {
+        let ch: str = s[i];
+        if (ch == 'A') { ch = 'a'; }
+        else if (ch == 'B') { ch = 'b'; }
+        else if (ch == 'C') { ch = 'c'; }
+        else if (ch == 'D') { ch = 'd'; }
+        else if (ch == 'E') { ch = 'e'; }
+        else if (ch == 'F') { ch = 'f'; }
+        else if (ch == 'G') { ch = 'g'; }
+        else if (ch == 'H') { ch = 'h'; }
+        else if (ch == 'I') { ch = 'i'; }
+        else if (ch == 'J') { ch = 'j'; }
+        else if (ch == 'K') { ch = 'k'; }
+        else if (ch == 'L') { ch = 'l'; }
+        else if (ch == 'M') { ch = 'm'; }
+        else if (ch == 'N') { ch = 'n'; }
+        else if (ch == 'O') { ch = 'o'; }
+        else if (ch == 'P') { ch = 'p'; }
+        else if (ch == 'Q') { ch = 'q'; }
+        else if (ch == 'R') { ch = 'r'; }
+        else if (ch == 'S') { ch = 's'; }
+        else if (ch == 'T') { ch = 't'; }
+        else if (ch == 'U') { ch = 'u'; }
+        else if (ch == 'V') { ch = 'v'; }
+        else if (ch == 'W') { ch = 'w'; }
+        else if (ch == 'X') { ch = 'x'; }
+        else if (ch == 'Y') { ch = 'y'; }
+        else if (ch == 'Z') { ch = 'z'; }
+        result = result + ch;
+        i = i + 1;
+    }
+    return result;
+}
+
+fn replace(s: str, old: str, replacement: str) -> str {
+    let old_len: i32 = len(old);
+    if (old_len == 0) {
+        return s;
+    }
+
+    let result: str = '';
+    let s_len: i32 = len(s);
+    let i: i32 = 0;
+    while (i < s_len) {
+        let matched: bool = i + old_len <= s_len;
+        let j: i32 = 0;
+        while (matched && j < old_len) {
+            if (s[i + j] != old[j]) {
+                matched = false;
+            }
+            j = j + 1;
+        }
+
+        if (matched) {
+            result = result + replacement;
+            i = i + old_len;
+        } else {
+            result = result + s[i];
+            i = i + 1;
+        }
+    }
+    return result;
+}
+
+// ---------------------------------------------------------------------------
+// Minimal Linux x86-64 standard I/O
+// ---------------------------------------------------------------------------
+
+fn u64_to_i32(n: u64) -> i32 {
+    let modulus: u64 = 4294967296;
+    let lower_bits: u64 = n - (n / modulus) * modulus;
+    let result: i32 = 0;
+    let factor_u64: u64 = 1;
+    let factor_i32: i32 = 1;
+    let i: i32 = 0;
+    while (i < 32) {
+        if ((lower_bits / factor_u64) % 2 == 1) {
+            result = result + factor_i32;
+        }
+        factor_u64 = factor_u64 * 2;
+        factor_i32 = factor_i32 * 2;
+        i = i + 1;
+    }
+    return result;
+}
+
+fn ptr(s: str) -> u64 {
+    mov(rdi, s);
+    return getreg(rdi);
+}
+
+fn print_raw(msg: str) -> void {
+    mov(rax, 1);       // SYS_write
+    mov(rdi, 1);       // stdout
+    mov(rsi, msg);
+    mov(rdx, len(msg));
+    syscall();
+}
+
+fn print(msg: str) -> void {
+    print_raw(msg + '\n');
+}
+
+fn input(prompt: str, buffer_len: i32 = 128) -> str {
+    print_raw(prompt);
+
+    let buffer: str = '';
+    while (len(buffer) < buffer_len) {
+        buffer = buffer + ' ';
+    }
+
+    mov(rax, 0);       // SYS_read
+    mov(rdi, 0);       // stdin
+    mov(rsi, buffer);
+    mov(rdx, buffer_len);
+    syscall();
+
+    let bytes_read: i32 = u64_to_i32(getreg(rax));
+    let result: str = '';
+    let i: i32 = 0;
+    while (i < bytes_read) {
+        if (buffer[i] == '\n' || buffer[i] == '\r') {
+            break;
+        }
+        result = result + buffer[i];
+        i = i + 1;
+    }
+    return result;
+}
+
+fn exit(code: i32) -> void {
+    mov(rax, 60);      // SYS_exit
+    mov(rdi, code);
+    syscall();
+}
+
+// ---------------------------------------------------------------------------
+// Minimal Linux x86-64 process support used by shell_exec("clear")
+// ---------------------------------------------------------------------------
+
+fn array_data_ptr_u64(values: []u64) -> i64 {
+    mov(rdi, values);
+    let header: u64 = getreg(rdi);
+    return load64(header);
+}
+
+fn execve_raw(path: str, argv: []u64) -> i32 {
+    let argv_ptr: i64 = array_data_ptr_u64(argv);
+    mov(rax, 59);      // SYS_execve
+    mov(rdi, path);
+    mov(rsi, argv_ptr);
+    mov(rdx, __novus_envp);
+    syscall();
+    return u64_to_i32(getreg(rax));
+}
+
+fn fork() -> i32 {
+    mov(rax, 57);      // SYS_fork
+    syscall();
+    return u64_to_i32(getreg(rax));
+}
+
+fn wait_pid(pid: i32) -> i32 {
+    let status: i32 = 0;
+    let status_address: u64 = &status;
+    mov(rax, 61);      // SYS_wait4
+    mov(rdi, pid);
+    mov(rsi, status_address);
+    mov(rdx, 0);
+    mov(r10, 0);
+    syscall();
+    return status;
+}
+
+fn spawn_execve(path: str, argv: []u64) -> i32 {
+    let pid: i32 = fork();
+    if (pid == 0) {
+        execve_raw(path, argv);
+        exit(1);
+        return 1;
+    }
+    return pid;
+}
+
+fn run_cmd(path: str, argv: []u64) -> i32 {
+    let pid: i32 = spawn_execve(path, argv);
+    if (pid < 0) {
+        return -1;
+    }
+    return wait_pid(pid);
+}
+
+fn shell_exec(command: str) -> i32 {
+    let shell: str = '/bin/sh';
+    let flag: str = '-c';
+    let argv: []u64 = [ptr(shell), ptr(flag), ptr(command), 0];
+    return run_cmd(shell, argv);
+}
+
+// ---------------------------------------------------------------------------
+// Hangman
+// ---------------------------------------------------------------------------
+
+fn main() -> i32 {
+    let word: str = '_';
+    while (contains(word, '_')) {
+        screenRefresh();
+        word = lower(input('Please enter starting word: '));
+    }
+
+    let wordStar: str = '';
+    for (let i: i32 = 0; i < len(word); i++) {
+        wordStar += '_';
+    }
+
+    let lettersGuessed: []str = [];
+    let lettersGuessedWrong: i32 = 0;
+
+    while (contains(wordStar, '_')) {
+        screenRefresh(wordStar, lettersGuessedWrong, wordStar, lettersGuessed);
+
+        if (lettersGuessedWrong == 6) {
+            print('Game Over! Guesser loses. Word was: ' + word + '!');
+            exit(0);
+        }
+
+        let currentLetter: str = lower(input('> '));
+        if (len(currentLetter) != 1 || contains(lettersGuessed, currentLetter)) {
+            continue;
+        }
+
+        if (!contains(word, currentLetter)) {
+            lettersGuessedWrong++;
+        }
+
+        array_append(lettersGuessed, currentLetter);
+        let letterPositions: []i32 = getLetterPositions(word, currentLetter);
+
+        for (let i: i32 = 0; i < array_len_i32(letterPositions); i++) {
+            wordStar[letterPositions[i]] = currentLetter[0];
+        }
+    }
+
+    print('Game Over! Guesser wins!');
+    exit(0);
+    return 0;
+}
+
+fn screenRefresh(
+    wordStar: str = '',
+    lettersGuessedWrong: i32 = 0,
+    currentGuess: str = '',
+    lettersGuessed: []str = []
+) -> void {
+    shell_exec('clear');
+    print('Hangman v' + VERSION);
+    print('A standalone Novus example application');
+
+    if (wordStar != '') {
+        print('Please enter starting word: ' + replace(wordStar, '_', '*'));
+    }
+    if (currentGuess != '') {
+        print(STAGES[lettersGuessedWrong] + '\n');
+        print(currentGuess);
+    }
+    if (lettersGuessed != []) {
+        for (let i: i32 = 0; i < array_len_str(lettersGuessed); i++) {
+            print_raw(lettersGuessed[i] + ' ');
+        }
+        print_raw('\n');
+    }
+}
+
+fn getLetterPositions(word: str, letter: str) -> []i32 {
+    let positions: []i32 = [];
+    for (let i: i32 = 0; i < len(word); i++) {
+        if (word[i] == letter) {
+            array_append(positions, i);
+        }
+    }
+    return positions;
+}
